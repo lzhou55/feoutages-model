@@ -1,0 +1,26 @@
+# Runs the outage model every hour and sends the result to feoutages.com/outlook.php.
+# NOAA's forecasts arrive at different minutes; :17 past the hour catches each new one within the hour.
+name: Outage outlook
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:          # the "Run workflow" button, for testing
+concurrency:
+  group: outlook
+  cancel-in-progress: false
+jobs:
+  outlook:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python live.py
+        env:
+          FE_STATE: nj
+          FE_UPLOAD_URL: https://feoutages.com/outlook.php
+          FE_UPLOAD_KEY: ${{ secrets.FE_UPLOAD_KEY }}
