@@ -49,7 +49,7 @@ S = M["score_meaning"]
 def band(s):
     return S.iloc[max(0, int(np.searchsorted(S.score_from.values, s, side="right")) - 1)]
 def level(chance):
-    return "Very high" if chance >= 45 else "High" if chance >= 24 else "Elevated" if chance >= 10 else "Low"
+    return "Very high" if chance >= 45 else "High" if chance >= 24 else "Elevated" if chance >= 10 else "Normal"
 out = {"generated_utc": pd.Timestamp.now("UTC").strftime("%Y-%m-%dT%H:%MZ"), "hour_utc": NOW.strftime("%Y-%m-%dT%H:00Z"),
        "newest_forecast_utc": runs[-1].init_time.iloc[0].strftime("%Y-%m-%dT%H:00Z"), "model": "Model 2ii", "state": ST, "counties": []}
 for _, r in t.sort_values("score", ascending=False).iterrows():
@@ -61,9 +61,18 @@ for _, r in t.sort_values("score", ascending=False).iterrows():
         "typical_customers": int(b.typical_peak_customers), "low_customers": int(b.peak_low_10pct),
         "high_customers": int(b.peak_high_90pct), "severe_customers": int(round(c.line_pct / 100 * c.customers, -1)),
         "gust_mph": round(float(r.h_gust_max) * 2.237) if np.isfinite(r.h_gust_max) else None})
+# ---- the state as a whole: add up every county's predicted peak (Quiring's roll-up) and read it against the same
+#      sum in the unseen-year tests (<state>_state_meaning.json; severe = 10,000+ customers out at once) ----------------
+SM = json.load(open(f"{ST}_state_meaning.json"))
+peak = ((np.exp(t.score) * (t.fips.map(C.line_pct) + 0.01) - 0.01).clip(lower=0) / 100 * t.fips.map(C.customers)).sum()
+sb = [b for b in SM["bands"] if np.log1p(peak) >= b["score_from"]] or SM["bands"][:1]
+sb = sb[-1]
+out["state_outlook"] = {"level": level(sb["chance_severe_48h_pct"]), "chance_pct": sb["chance_severe_48h_pct"],
+                        "typical_customers": sb["typical_peak_customers"], "low_customers": sb["peak_low_10pct"],
+                        "high_customers": sb["peak_high_90pct"], "severe_customers": SM["severe_customers"]}
 json.dump(out, open(f"{ST}_outlook.json", "w"), indent=1)
 t.to_parquet(f"{ST}_outlook_inputs.parquet")
-print(f"{NOW} newest run {out['newest_forecast_utc']}: " + ", ".join(f"{c['county']} {c['level']}{' WARNING' if c['warning'] else ''}"
+print(f"{NOW} newest run {out['newest_forecast_utc']}: state {out['state_outlook']['level']}; " + ", ".join(f"{c['county']} {c['level']}{' WARNING' if c['warning'] else ''}"
                                                               for c in out["counties"][:5]), flush=True)
 if os.environ.get("FE_UPLOAD_URL"):
     # Bluehost's firewall (ModSecurity) refuses JSON posted by scripts, so the outlook travels as plain base64 text

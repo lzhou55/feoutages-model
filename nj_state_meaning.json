@@ -1,0 +1,62 @@
+{
+ "severe_customers": 10000,
+ "note": "Statewide roll-up: sum of every county's predicted 48-h peak (unseen-year scores 2019-2025). Severe = 10,000+ customers out at once statewide.",
+ "bands": [
+  {
+   "score_from": 6.0017,
+   "chance_severe_48h_pct": 1.8,
+   "typical_peak_customers": 1168,
+   "peak_low_10pct": 370,
+   "peak_high_90pct": 3656
+  },
+  {
+   "score_from": 7.3055,
+   "chance_severe_48h_pct": 5.1,
+   "typical_peak_customers": 2054,
+   "peak_low_10pct": 691,
+   "peak_high_90pct": 6436
+  },
+  {
+   "score_from": 8.0641,
+   "chance_severe_48h_pct": 17.7,
+   "typical_peak_customers": 3581,
+   "peak_low_10pct": 1127,
+   "peak_high_90pct": 14106
+  },
+  {
+   "score_from": 8.562,
+   "chance_severe_48h_pct": 33.5,
+   "typical_peak_customers": 6071,
+   "peak_low_10pct": 1752,
+   "peak_high_90pct": 25289
+  },
+  {
+   "score_from": 8.9865,
+   "chance_severe_48h_pct": 51.2,
+   "typical_peak_customers": 10114,
+   "peak_low_10pct": 2470,
+   "peak_high_90pct": 44491
+  },
+  {
+   "score_from": 9.4354,
+   "chance_severe_48h_pct": 54.4,
+   "typical_peak_customers": 11420,
+   "peak_low_10pct": 3731,
+   "peak_high_90pct": 70950
+  },
+  {
+   "score_from": 9.6903,
+   "chance_severe_48h_pct": 81.0,
+   "typical_peak_customers": 20263,
+   "peak_low_10pct": 5503,
+   "peak_high_90pct": 79031
+  },
+  {
+   "score_from": 10.1109,
+   "chance_severe_48h_pct": 89.8,
+   "typical_peak_customers": 43592,
+   "peak_low_10pct": 8490,
+   "peak_high_90pct": 1354752
+  }
+ ]
+}
