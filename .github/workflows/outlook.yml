@@ -11,7 +11,7 @@ concurrency:
 jobs:
   outlook:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -19,8 +19,16 @@ jobs:
           python-version: "3.13"
           cache: pip
       - run: pip install -r requirements.txt
-      - run: python live.py
+      - name: New Jersey
+        run: python live.py
         env:
           FE_STATE: nj
+          FE_UPLOAD_URL: https://feoutages.com/outlook.php
+          FE_UPLOAD_KEY: ${{ secrets.FE_UPLOAD_KEY }}
+      - name: Pennsylvania
+        if: always()            # run even if New Jersey failed
+        run: python live.py
+        env:
+          FE_STATE: pa
           FE_UPLOAD_URL: https://feoutages.com/outlook.php
           FE_UPLOAD_KEY: ${{ secrets.FE_UPLOAD_KEY }}
