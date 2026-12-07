@@ -4,7 +4,7 @@ Runs hourly on GitHub Actions. Inputs come from features.py, the same code the t
   FE_UPLOAD_URL / FE_UPLOAD_KEY set         -> also send the result to the website"""
 import base64, json, os
 import joblib, numpy as np, pandas as pd, requests
-from fe import ST, counties
+from fe import RECIPE, ST, counties
 from features import ANALYSIS, ANL, FORECAST, RUN_DELAY, forecast_run, load, neighbour_inputs, open_archive, summarize, weather_inputs
 
 NOW = pd.Timestamp(os.environ.get("FE_NOW") or pd.Timestamp.now("UTC").tz_localize(None)).floor("h")
@@ -51,7 +51,7 @@ def band(s):
 def level(chance):
     return "Very high" if chance >= 45 else "High" if chance >= 24 else "Elevated" if chance >= 10 else "Normal"
 out = {"generated_utc": pd.Timestamp.now("UTC").strftime("%Y-%m-%dT%H:%MZ"), "hour_utc": NOW.strftime("%Y-%m-%dT%H:00Z"),
-       "newest_forecast_utc": runs[-1].init_time.iloc[0].strftime("%Y-%m-%dT%H:00Z"), "model": "Model 2ii", "state": ST, "counties": []}
+       "newest_forecast_utc": runs[-1].init_time.iloc[0].strftime("%Y-%m-%dT%H:00Z"), "model": RECIPE["name"], "state": ST, "counties": []}
 for _, r in t.sort_values("score", ascending=False).iterrows():
     b, c = band(r.score), C.loc[r.fips]
     out["counties"].append({

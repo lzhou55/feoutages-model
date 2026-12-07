@@ -26,11 +26,20 @@ CALM_PCTL = 93               # "calm" = gusts in the last 6 h below this percent
 shapes = counties()
 outages = pd.read_csv(path("outages.csv.gz"), parse_dates=["time_utc"]).set_index("time_utc")
 anl = pd.read_parquet(path("hrrr_anl.parquet")).set_index("time_utc")
-fc = pd.concat(pd.read_parquet(p) for p in sorted(glob.glob(path("hrrr_fc") + "/*.parquet")))
+FILES = sorted(glob.glob(path("hrrr_fc") + "/*.parquet"))
 calm_gust = float(np.nanpercentile(anl.gust_max, CALM_PCTL))
 
+
+def forecasts():
+    """Forecast rows a few counties at a time, so big states fit in memory."""
+    ids = sorted(shapes)
+    for i in range(0, len(ids), 12):
+        fc = pd.concat(pd.read_parquet(p, filters=[("fips", "in", ids[i:i + 12])]) for p in FILES)
+        yield from fc.groupby("fips")
+
+
 tables = []
-for fips, g in fc.groupby("fips"):
+for fips, g in forecasts():
     df = weather_inputs(g, anl[anl.fips == fips].drop(columns="fips"), HOURS)   # same code as the live outlook
     # ---- outages: target, severe line, repair mode -----------------------------------------------------------
     o = outages[outages.fips == fips]

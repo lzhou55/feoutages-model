@@ -12,7 +12,8 @@ Run:  python 06_evaluate.py        -> prints the tables and writes <state>_resul
 """
 import json
 import numpy as np, pandas as pd
-from fe import FALSE_PER_COUNTY_YEAR as BUDGET, HOURS, YEARS, path
+from fe import FALSE_PER_COUNTY_YEAR as BUDGET, HOURS, RECIPE, YEARS, path
+MODEL = RECIPE["name"]
 from scorecard import LEAD, STACK, Panel, bootstrap, county_lines, hours, onsets
 
 MAJOR_EVENT = 50_000           # customers out statewide at once (the US DOE's major-incident reporting threshold)
@@ -33,7 +34,7 @@ for y in YEARS:
     rate = pd.Series(start[t.year != y]).groupby([t.fips[t.year != y].values, month[t.year != y].values]).mean()
     rows = (t.year == y).values
     climatology[rows] = rate.reindex(list(zip(t.fips[rows], month[rows]))).fillna(0).values
-methods = {"Model 2ii": t.score.values, "Forecast gust rule": t.h_gust_max.values, "Gusts right now": t.p_gust_max6.values,
+methods = {MODEL: t.score.values, "Forecast gust rule": t.h_gust_max.values, "Gusts right now": t.p_gust_max6.values,
            "Outages right now": (t.sust_pct / t.line_pct).values, "Long-term average": climatology}
 
 # Stormy episodes: around the start, the HRRR analysis showed strong gusts, a thunderstorm, heavy rain or snow
@@ -46,7 +47,7 @@ for name, score in methods.items():
     lines = county_lines(t, score, CURVE, YEARS, max_hours)
     test = lambda budget, min_lead=1: panel.score(panel.prep(score - lines[budget], min_lead), 0.0)
     caught, false, hrs = test(BUDGET)
-    if name == "Model 2ii":
+    if name == MODEL:
         max_hours = 1.05 * hrs / n_county
     detail[name] = (caught, false, lines[BUDGET])
     results.append({
@@ -62,9 +63,9 @@ print(f"{n_ep:,} severe episodes in {n_county} counties, {YEARS[0]}-{YEARS[-1]} 
       f"{stormy.sum():,} ({stormy.mean():.0%}) began in stormy weather\n")
 print(table.drop(columns="curve").T.to_string())
 
-(mc, mf, ml), (gc, gf, gl) = detail["Model 2ii"], detail["Forecast gust rule"]
+(mc, mf, ml), (gc, gf, gl) = detail[MODEL], detail["Forecast gust rule"]
 ci, ci_false, p_better = bootstrap(panel, mc, mf, gc, gf)
-print(f"\nModel 2ii vs forecast gust rule: {mc.sum() - gc.sum():+d} episodes caught "
+print(f"\n{MODEL} vs forecast gust rule: {mc.sum() - gc.sum():+d} episodes caught "
       f"(95% range {ci[0]:+.0f} to {ci[1]:+.0f}; model ahead in {p_better:.0%} of resampled histories), "
       f"{len(mf) - len(gf):+d} false warnings (95% range {ci_false[0]:+.0f} to {ci_false[1]:+.0f})")
 
@@ -86,7 +87,7 @@ print("\nBy year:\n", by_year.to_string(), "\n\nBy county:\n", by_county.to_stri
 out = (t.sust_pct / 100 * t.customers).fillna(0).groupby(t.time_utc).sum()
 big = hours(onsets(out, MAJOR_EVENT))
 major = {"events": len(big)}
-for name in ("Model 2ii", "Forecast gust rule"):
+for name in (MODEL, "Forecast gust rule"):
     warn = panel.elig & (np.nan_to_num(methods[name] - detail[name][2], nan=-np.inf) >= 0)
     hour, county = panel.h[warn] % STACK, panel.h[warn] // STACK
     warned = [len(np.unique(county[(hour >= b - LEAD) & (hour < b)])) for b in big]

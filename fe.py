@@ -20,6 +20,13 @@ YEARS = list(range(2019, 2026))
 HOURS = pd.date_range(f"{YEARS[0]}-01-01", f"{YEARS[-1]}-12-31 23:00", freq="h")
 FALSE_PER_COUNTY_YEAR = 3            # the warning line is set so each county gets about this many false warnings a year
 
+# Per-state model recipe (chosen by the year-by-year tests; see the project's results docs).
+#   pool    other states' training tables added to the training rows (their storms teach the model; never scored)
+#   params  LightGBM settings that differ from Model 2ii's
+BIG = dict(n_estimators=600, learning_rate=0.05, num_leaves=63)
+RECIPE = {"nj": dict(name="Model 2ii", pool=[], params={}),
+          "pa": dict(name="Model 3", pool=["nj"], params=BIG)}.get(ST, dict(name="Model 2ii", pool=[], params={}))
+
 
 def path(name):
     return f"{ST}_{name}"

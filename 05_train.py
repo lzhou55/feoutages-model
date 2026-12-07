@@ -1,6 +1,7 @@
 """Step 5: train the model and test it honestly.
 
 Model: gradient-boosted trees (LightGBM), ONE model for every county, predicting  y = log(48-hour peak / severe line).
+  - fe.RECIPE can add other states' tables to the training rows (PA trains on PA + NJ). Only this state is tested.
   - Inputs: the weather columns from step 4, plus what is normal for the county (its usual peaks and how often it
     reaches the severe line), learned from the training years only.
   - Common-sense rule built in: more forecast wind, more of the county under strong gusts, stronger radar echoes or
@@ -14,7 +15,7 @@ Run:  python 05_train.py                     -> <state>_predictions.parquet (eve
 import os
 import joblib, lightgbm as lgb
 import numpy as np, pandas as pd
-from fe import FALSE_PER_COUNTY_YEAR, YEARS, path
+from fe import FALSE_PER_COUNTY_YEAR, RECIPE, YEARS, path
 from scorecard import Panel, county_lines
 
 SEEDS = (0, 1, 2)
@@ -23,11 +24,20 @@ MORE_IS_WORSE = ("h_gust", "h_share17", "h_wind", "h_hrs_gust", "h_refl", "h_wet
 NORMAL = ["c_p50", "c_p90", "c_p99", "c_rate"]          # what is normal for the county
 HOLD_OUT = int(os.environ.get("FE_HOLD_OUT_COUNTIES", 0))
 
-t = pd.read_parquet(path("table.parquet"))
-FEATURES = [c for c in t.columns if c.startswith(INPUT_PREFIXES)] + ["log_line"] + NORMAL
+home = pd.read_parquet(path("table.parquet"))
+FEATURES = [c for c in home.columns if c.startswith(INPUT_PREFIXES)] + ["log_line"] + NORMAL
+TRAIN_COLS = FEATURES[:-4] + ["time_utc", "fips", "year", "keep", "y", "peak48", "line_pct"]
+pool = [pd.read_parquet(f"{st}_table.parquet", columns=TRAIN_COLS) for st in RECIPE["pool"]]
+N = len(home)                                            # rows 0..N-1 are this state; any rows after are pooled states
+t = pd.concat([home[TRAIN_COLS]] + pool, ignore_index=True) if pool else home
 monotone = [int(c.startswith(MORE_IS_WORSE)) for c in FEATURES]
 every3rd = (t.time_utc.dt.hour % 3 == 0).values          # neighbouring hours are near-copies; a third is plenty to learn from
 log_peak, severe = np.log(t.peak48 + 0.01), (t.peak48 >= t.line_pct).astype(float)
+X = np.empty((len(t), len(FEATURES)), np.float32)        # built once; the 4 county-normal columns are refilled per fit
+for i, c in enumerate(FEATURES[:-4]):
+    X[:, i] = t[c].to_numpy(np.float32)
+del pool
+t = t.drop(columns=FEATURES[:-4])                       # X holds the inputs now; keeps memory down for big states
 
 
 def county_normals(rows):
@@ -41,26 +51,30 @@ def fit_predict(train, test, history=None):
     """Train on `train` rows (boolean arrays); return the models, the county normals, and scores for `test` rows.
     `history` = rows the county normals come from (default: the training rows)."""
     normals = county_normals(t.keep.values & (train if history is None else history))
-    X = np.c_[t[FEATURES[:-4]].to_numpy(np.float32), normals.reindex(t.fips).to_numpy(np.float32)]
+    X[:, -4:] = normals.reindex(t.fips).to_numpy(np.float32)
     rows = t.keep.values & train & every3rd
-    models = [lgb.LGBMRegressor(n_estimators=300, learning_rate=0.06, num_leaves=31, min_child_samples=300, subsample=0.7,
-                                subsample_freq=1, colsample_bytree=0.6, reg_lambda=5.0, monotone_constraints=monotone,
-                                monotone_constraints_method="advanced", random_state=s, n_jobs=2, verbose=-1,
-                                deterministic=True, force_row_wise=True)       # same data -> same model, every run
-              .fit(X[rows], t.y.values[rows]) for s in SEEDS]
+    settings = dict(n_estimators=300, learning_rate=0.06, num_leaves=31, min_child_samples=300, subsample=0.7,
+                    subsample_freq=1, colsample_bytree=0.6, reg_lambda=5.0, monotone_constraints=monotone,
+                    monotone_constraints_method="advanced", n_jobs=2, verbose=-1,
+                    deterministic=True, force_row_wise=True)                  # same data -> same model, every run
+    models = [lgb.LGBMRegressor(**{**settings, **RECIPE["params"], "random_state": s}).fit(X[rows], t.y.values[rows])
+              for s in SEEDS]
     return models, normals, np.mean([m.predict(X[test]) for m in models], 0) if test.any() else None
 
 
 # ---- year-by-year test ------------------------------------------------------------------------------------
 score = np.full(len(t), np.nan)
 group = t.fips.map(dict(zip(np.sort(t.fips.unique()), np.random.default_rng(1).permutation(t.fips.nunique()) % max(HOLD_OUT, 1)))).values
+is_home = np.arange(len(t)) < N
 for year in YEARS:
     for g in range(max(HOLD_OUT, 1)):
-        other_years, test = (t.year != year).values, (t.keep & (t.year == year)).values
+        other_years, test = (t.year != year).values, (t.keep & (t.year == year)).values & is_home
         train = other_years & (group != g) if HOLD_OUT else other_years       # a held-out county still knows its own past
         test = test & (group == g)
         score[test] = fit_predict(train, test, history=other_years)[2]
     print(year, "done", flush=True)
+score_all, score = score, score[:N]                     # scores exist only for this state's rows
+t_all, t = t, home
 t["score"] = score
 suffix = f"_holdout{HOLD_OUT}" if HOLD_OUT else ""
 t[["time_utc", "fips", "score"]].to_parquet(path(f"predictions{suffix}.parquet"))
@@ -73,7 +87,10 @@ if HOLD_OUT:
     raise SystemExit
 
 # ---- final model (all years), warning line, and what each score has meant ------------------------------------
+t, home = t_all, t                                      # the final model trains on every row (pooled states too)
 models, normals, _ = fit_predict(np.ones(len(t), bool), test=np.zeros(len(t), bool))
+t = home
+normals = normals.loc[np.sort(t.fips.unique())]
 lines = {}                                               # each county's warning line, now set from all years
 for fips, g in t.groupby("fips"):
     p = Panel(g)
