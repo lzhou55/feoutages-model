@@ -14,8 +14,9 @@ Run:  python 05_train.py                     -> <state>_predictions.parquet (eve
 """
 import os
 import joblib, lightgbm as lgb
+import pyarrow.compute as pc, pyarrow.parquet as pq
 import numpy as np, pandas as pd
-from fe import FALSE_PER_COUNTY_YEAR, RECIPE, YEARS, path
+from fe import FALSE_PER_COUNTY_YEAR, RECIPE, ST, YEARS, path
 from scorecard import Panel, county_lines
 
 SEEDS = (0, 1, 2)
@@ -24,20 +25,42 @@ MORE_IS_WORSE = ("h_gust", "h_share17", "h_wind", "h_hrs_gust", "h_refl", "h_wet
 NORMAL = ["c_p50", "c_p90", "c_p99", "c_rate"]          # what is normal for the county
 HOLD_OUT = int(os.environ.get("FE_HOLD_OUT_COUNTIES", 0))
 
-home = pd.read_parquet(path("table.parquet"))
-FEATURES = [c for c in home.columns if c.startswith(INPUT_PREFIXES)] + ["log_line"] + NORMAL
-TRAIN_COLS = FEATURES[:-4] + ["time_utc", "fips", "year", "keep", "y", "peak48", "line_pct"]
-pool = [pd.read_parquet(f"{st}_table.parquet", columns=TRAIN_COLS) for st in RECIPE["pool"]]
-N = len(home)                                            # rows 0..N-1 are this state; any rows after are pooled states
-t = pd.concat([home[TRAIN_COLS]] + pool, ignore_index=True) if pool else home
+# ---- data: this state in full, pooled states at every 3rd hour only (those are the only rows training uses) ----
+INPUTS = [c for c in pq.read_schema(path("table.parquet")).names if c.startswith(INPUT_PREFIXES)] + ["log_line"]
+FEATURES = INPUTS + NORMAL
+KEEP = ["time_utc", "fips", "year", "keep", "y", "peak48", "line_pct"]
+LATER = ["eligible", "customers", "county", "sust_pct"]              # used for scoring, this state only
+
+
+def three_hourly(st):
+    tm = pq.read_table(f"{st}_table.parquet", columns=["time_utc"]).column(0)
+    return pc.equal(pc.modulo(pc.hour(tm), 3), 0)
+
+
+states = [ST] + list(RECIPE["pool"])
+masks = {st: three_hourly(st) for st in RECIPE["pool"]}  # pooled states: every 3rd hour only (the rows training uses)
+sizes = [pq.ParquetFile(f"{st}_table.parquet").metadata.num_rows if st == ST else int(pc.sum(masks[st]).as_py())
+         for st in states]
+N = sizes[0]                                             # rows 0..N-1 are this state; any rows after are pooled states
+X = np.empty((sum(sizes), len(FEATURES)), np.float32)   # the 4 county normals are refilled per fit
+frames, i = [], 0
+for st, size in zip(states, sizes):                      # a few columns at a time, so big states fit in memory
+    pick = (lambda tb: tb.filter(masks[st])) if st in masks else (lambda tb: tb)
+    for a in range(0, len(INPUTS), 8):
+        tb = pick(pq.read_table(f"{st}_table.parquet", columns=INPUTS[a:a + 8]))
+        for j, c in enumerate(INPUTS[a:a + 8]):
+            X[i:i + size, a + j] = tb.column(c).to_numpy(zero_copy_only=False).astype(np.float32, copy=False)
+        del tb
+    frames.append(pick(pq.read_table(f"{st}_table.parquet", columns=KEEP + ([] if st in masks else LATER)))
+                  .to_pandas(strings_to_categorical=True))
+    i += size
+home = frames[0]
+t = pd.concat(frames, ignore_index=True) if len(frames) > 1 else home
+del frames
 monotone = [int(c.startswith(MORE_IS_WORSE)) for c in FEATURES]
 every3rd = (t.time_utc.dt.hour % 3 == 0).values          # neighbouring hours are near-copies; a third is plenty to learn from
 log_peak, severe = np.log(t.peak48 + 0.01), (t.peak48 >= t.line_pct).astype(float)
-X = np.empty((len(t), len(FEATURES)), np.float32)        # built once; the 4 county-normal columns are refilled per fit
-for i, c in enumerate(FEATURES[:-4]):
-    X[:, i] = t[c].to_numpy(np.float32)
-del pool
-t = t.drop(columns=FEATURES[:-4])                       # X holds the inputs now; keeps memory down for big states
+is_home = np.arange(len(t)) < N
 
 
 def county_normals(rows):
@@ -57,15 +80,18 @@ def fit_predict(train, test, history=None):
                     subsample_freq=1, colsample_bytree=0.6, reg_lambda=5.0, monotone_constraints=monotone,
                     monotone_constraints_method="advanced", n_jobs=2, verbose=-1,
                     deterministic=True, force_row_wise=True)                  # same data -> same model, every run
-    models = [lgb.LGBMRegressor(**{**settings, **RECIPE["params"], "random_state": s}).fit(X[rows], t.y.values[rows])
-              for s in SEEDS]
+    models = []
+    for part in RECIPE["parts"]:                         # each part: 3 seeds; the score averages every model
+        use = rows & (is_home | part.get("pooled", False))
+        w = np.where(is_home, 1.0, part.get("pool_w", 1.0))[use] if part.get("pooled") else None
+        models += [lgb.LGBMRegressor(**{**settings, **part.get("params", {}), "random_state": s})
+                   .fit(X[use], t.y.values[use], sample_weight=w) for s in SEEDS]
     return models, normals, np.mean([m.predict(X[test]) for m in models], 0) if test.any() else None
 
 
 # ---- year-by-year test ------------------------------------------------------------------------------------
 score = np.full(len(t), np.nan)
 group = t.fips.map(dict(zip(np.sort(t.fips.unique()), np.random.default_rng(1).permutation(t.fips.nunique()) % max(HOLD_OUT, 1)))).values
-is_home = np.arange(len(t)) < N
 for year in YEARS:
     for g in range(max(HOLD_OUT, 1)):
         other_years, test = (t.year != year).values, (t.keep & (t.year == year)).values & is_home

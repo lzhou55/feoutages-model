@@ -1,4 +1,4 @@
-"""Shared settings for the outage-model pipeline (Model 2ii).
+"""Shared settings for the outage-model pipeline (New Jersey, Pennsylvania and Ohio Models).
 
 The pipeline runs for one state at a time and uses nothing state-specific, so the same six steps work for any
 state:   FE_STATE=pa python 02_outages.py   (and so on). Files are prefixed with the state: nj_outages.csv.gz, ...
@@ -21,11 +21,16 @@ HOURS = pd.date_range(f"{YEARS[0]}-01-01", f"{YEARS[-1]}-12-31 23:00", freq="h")
 FALSE_PER_COUNTY_YEAR = 3            # the warning line is set so each county gets about this many false warnings a year
 
 # Per-state model recipe (chosen by the year-by-year tests; see the project's results docs).
-#   pool    other states' training tables added to the training rows (their storms teach the model; never scored)
-#   params  LightGBM settings that differ from Model 2ii's
+#   pool    other states' training tables whose storms are added to training (never scored)
+#   parts   the models whose scores are averaged; each part is 3 seeds. pooled=True trains on this state + the pool
+#           (pool rows weighted pool_w); params = LightGBM settings that differ from the base settings in 05_train.py.
 BIG = dict(n_estimators=600, learning_rate=0.05, num_leaves=63)
-RECIPE = {"nj": dict(name="Model 2ii", pool=[], params={}),
-          "pa": dict(name="Model 3", pool=["nj"], params=BIG)}.get(ST, dict(name="Model 2ii", pool=[], params={}))
+RECIPES = {
+    "nj": dict(name="New Jersey Model", pool=[], parts=[{}]),
+    "pa": dict(name="Pennsylvania Model", pool=["nj"], parts=[dict(pooled=True, params=BIG)]),
+    "oh": dict(name="Ohio Model", pool=["nj", "pa"], parts=[{}, dict(pooled=True, params=BIG, pool_w=0.5)]),
+}
+RECIPE = RECIPES.get(ST, dict(RECIPES["nj"], name=f"{ST.upper()} model"))
 
 
 def path(name):

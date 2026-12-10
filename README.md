@@ -5,11 +5,11 @@ Every hour, GitHub Actions runs `live.py`, which:
 
 1. reads the newest NOAA HRRR forecasts and the last 100 days of HRRR weather (dynamical.org archives, CC BY 4.0),
 2. builds each county's inputs with `features.py`, the same code the training table was built with,
-3. scores every county with that state's trained model (`nj_model.joblib` Model 2ii, `pa_model.joblib` Model 3), and
-4. sends the result to the site (one run per state: New Jersey, then Pennsylvania).
+3. scores every county with that state's trained model (`nj_model.joblib`, `pa_model.joblib`, `oh_model.joblib`), and
+4. sends the result to the site (one run per state: New Jersey, Pennsylvania, then Ohio).
 
 The outlook is experimental. In testing on 2019–2025 it warned before about 1 in 5 severe outages in New Jersey and
-about 1 in 4 in Pennsylvania, with about 3 false warnings per county per year.
+about 1 in 4 in Pennsylvania and Ohio, with about 3 false warnings per county per year.
 
 ## Training pipeline (run on your own computer, not here)
 
@@ -24,7 +24,9 @@ about 1 in 4 in Pennsylvania, with about 3 false warnings per county per year.
 | 7 | `07_state_meaning.py` | what the statewide sum of county predictions has meant |
 
 `features.py` is shared by steps 3–4 and the live run. Settings are in `fe.py`; `FE_STATE=pa` runs any step for another state. `fe.RECIPE` holds each state's model recipe:
-Pennsylvania's Model 3 is Model 2ii trained on Pennsylvania + New Jersey storms with a larger model.
+The New Jersey Model trains on New Jersey only. The Pennsylvania Model trains on Pennsylvania + New Jersey storms with a
+larger model. The Ohio Model averages an Ohio-only model with a larger model trained on Ohio + New Jersey + Pennsylvania
+storms (those at half weight).
 
 ## Notes
 - GitHub pauses scheduled runs in a repository with no commits for 60 days. Any commit (for example a retrained model) restarts them.
