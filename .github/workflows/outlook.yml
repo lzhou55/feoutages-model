@@ -11,7 +11,7 @@ concurrency:
 jobs:
   outlook:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,5 +30,12 @@ jobs:
         run: python live.py
         env:
           FE_STATE: pa
+          FE_UPLOAD_URL: https://feoutages.com/outlook.php
+          FE_UPLOAD_KEY: ${{ secrets.FE_UPLOAD_KEY }}
+      - name: Ohio
+        if: always()
+        run: python live.py
+        env:
+          FE_STATE: oh
           FE_UPLOAD_URL: https://feoutages.com/outlook.php
           FE_UPLOAD_KEY: ${{ secrets.FE_UPLOAD_KEY }}
